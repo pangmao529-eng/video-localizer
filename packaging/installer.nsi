@@ -26,13 +26,13 @@ ShowUninstDetails show
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "Korean"
 
-LangString Configure ${LANG_ENGLISH} "Configure your model connection"
-LangString Configure ${LANG_SIMPCHINESE} "配置模型 API 连接"
-LangString Configure ${LANG_KOREAN} "모델 API 연결 설정"
+LangString Configure ${LANG_ENGLISH} "Local workflow and assistant connections"
+LangString Configure ${LANG_SIMPCHINESE} "本地工作流与助手连接"
+LangString Configure ${LANG_KOREAN} "로컬 작업 흐름 및 AI 도구 연결"
 
 Function .onInit
   ${Unless} ${RunningX64}
-    MessageBox MB_ICONSTOP "Windows x64 is required."
+    MessageBox MB_ICONSTOP "Windows x64 is required." /SD IDOK
     Abort
   ${EndUnless}
   SetShellVarContext current
@@ -40,7 +40,7 @@ Function .onInit
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\YoungTiger.VideoLocalizer.Install") p.r0 ?e'
   Pop $1
   ${If} $1 = 183
-    MessageBox MB_ICONSTOP "Another installation is running."
+    MessageBox MB_ICONSTOP "Another installation is running." /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
@@ -85,7 +85,23 @@ Section
   FileClose $1
   System::Call 'kernel32::MoveFileExW(w "$INSTDIR\active.next", w "$INSTDIR\active.txt", i 9) i.r1'
   IntCmp $1 0 failed
-  CreateShortCut "$SMPROGRAMS\Video Localizer 模型配置.lnk" "$INSTDIR\video-localizer.exe" "setup --gui"
+  ; This command only archives known obsolete settings. It never opens a
+  ; configuration window or contacts a cloud API. nsExec hides the helper and
+  ; its output; a fixed warning avoids exposing user configuration in logs.
+  nsExec::ExecToStack /TIMEOUT=60000 '"$INSTDIR\versions\${REVISION}\runtime\python.exe" -X utf8 -B -m video_localizer migrate-configuration'
+  Pop $1
+  Pop $2
+  StrCmp $1 "0" migration_done
+  DetailPrint "Warning: old configuration migration needs attention; archives and remaining settings are retained."
+  FileOpen $1 "$INSTDIR\configuration-migration-warning.txt" w
+  FileWrite $1 "The new program is installed. Old configuration migration did not complete. Run video-localizer.exe migrate-configuration to retry. Configuration archives and remaining settings are retained; credentials are unchanged.$\r$\n"
+  FileClose $1
+  Goto migration_finished
+  migration_done:
+    Delete "$INSTDIR\configuration-migration-warning.txt"
+  migration_finished:
+  CreateShortCut "$SMPROGRAMS\Video Localizer 本地工作流.lnk" "$INSTDIR\video-localizer.exe" "setup --gui"
+  Delete "$SMPROGRAMS\Video Localizer 模型配置.lnk"
   Delete "$SMPROGRAMS\Young Tiger Video Localizer.lnk"
   WriteRegStr HKCU "${ARP}" "DisplayName" "Young Tiger Video Localizer"
   WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
@@ -111,6 +127,7 @@ Section "Uninstall"
   Abort "Installation metadata is missing."
   Delete "$SMPROGRAMS\Young Tiger Video Localizer.lnk"
   Delete "$SMPROGRAMS\Video Localizer 模型配置.lnk"
+  Delete "$SMPROGRAMS\Video Localizer 本地工作流.lnk"
   DeleteRegKey HKCU "${ARP}"
   Delete "$INSTDIR\video-localizer.cmd"
   Delete "$INSTDIR\video-localizer.exe"
@@ -118,6 +135,7 @@ Section "Uninstall"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\active.txt"
   Delete "$INSTDIR\active.next"
+  Delete "$INSTDIR\configuration-migration-warning.txt"
   Delete "$INSTDIR\uninstall.exe"
   ; Delete only files the release installer explicitly embedded. Private API
   ; settings, jobs, exports and third-party files never enter this list.

@@ -3,137 +3,140 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+
 $form = New-Object Windows.Forms.Form
-$form.Text = 'Video Localizer · Seedance 配置'
+$form.Text = 'Video Localizer · 本地工作流'
 $form.StartPosition = 'CenterScreen'
-$form.ClientSize = New-Object Drawing.Size(570,574)
+$form.ClientSize = New-Object Drawing.Size(720,646)
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
-function Add-Field($title, $value, $top, $secret) {
+$form.Font = New-Object Drawing.Font('Microsoft YaHei UI',9)
+
+function Add-Label($text, $left, $top, $width, $height) {
     $label = New-Object Windows.Forms.Label
-    $label.Text = $title
-    $label.SetBounds(16,$top,538,20)
-    $form.Controls.Add($label)
-    $box = New-Object Windows.Forms.TextBox
-    $box.Text = $value
-    $box.UseSystemPasswordChar = $secret
-    $box.SetBounds(16,($top+22),538,26)
-    $form.Controls.Add($box)
-    return $box
+    $label.Text = $text
+    $label.SetBounds($left,$top,$width,$height)
+    [void]$form.Controls.Add($label)
+    return $label
 }
-$endpoint = Add-Field 'Seedance / Ark API 地址' $env:VL_DIALOG_API 14 $false
-$model = Add-Field 'Seedance 模型 ID / 推理接入点 ID（ep-...）' $env:VL_DIALOG_MODEL 77 $false
-$familyLabel = New-Object Windows.Forms.Label
-$familyLabel.Text = 'Seedance 系列（接入点 ID 必须明确选择）'
-$familyLabel.SetBounds(16,140,538,20)
-$form.Controls.Add($familyLabel)
-$family = New-Object Windows.Forms.ComboBox
-$family.DropDownStyle = 'DropDownList'
-$family.SetBounds(16,162,538,26)
-[void]$family.Items.Add('seedance-2.0')
-[void]$family.Items.Add('seedance-2.5')
-$form.Controls.Add($family)
-$key = Add-Field 'Ark API Key（遮挡输入；留空沿用该 API 地址的已保存凭据）' '' 203 $true
-$mediaEndpoint = Add-Field '自有素材服务器（https://你的域名/codex-media/v1）' $env:VL_DIALOG_MEDIA_API 266 $false
-$mediaKey = Add-Field '独立上传 Key（禁止使用 Ark Key；留空沿用该服务器的凭据）' '' 329 $true
-$uploadStatus = New-Object Windows.Forms.Label
-$uploadStatus.SetBounds(16,395,538,42)
-$form.Controls.Add($uploadStatus)
-$message = New-Object Windows.Forms.Label
-$message.SetBounds(16,450,538,62)
-$form.Controls.Add($message)
-$script:updatingFamily = $false
-$script:currentModelId = $model.Text.Trim()
-function Set-FamilyForModel($fallback) {
-    $script:updatingFamily = $true
-    try {
-        $family.SelectedIndex = -1
-        $family.SelectedItem = $null
-        if ($model.Text.Trim() -ceq 'doubao-seedance-2-0-260128') {
-            $family.SelectedItem = 'seedance-2.0'
-        } elseif ($model.Text.Trim() -ceq 'doubao-seedance-2-5-260628') {
-            $family.SelectedItem = 'seedance-2.5'
-        } elseif ($fallback -in @('seedance-2.0','seedance-2.5')) {
-            $family.SelectedItem = $fallback
-        }
-    } finally {
-        $script:updatingFamily = $false
-    }
-}
-function Update-UploadStatus {
-    if ([string]::IsNullOrWhiteSpace($mediaEndpoint.Text)) {
-        $uploadStatus.ForeColor = [Drawing.Color]::Firebrick
-        $uploadStatus.Text = '自有素材上传服务尚未配置：视频流程需要独立服务器地址和上传 Key。'
+
+$heading = Add-Label '本地分段与拼接' 20 16 680 34
+$heading.Font = New-Object Drawing.Font('Microsoft YaHei UI',16,[Drawing.FontStyle]::Bold)
+$intro = Add-Label '手动选择简单／复杂片段 → 导入云端处理成片 → 按原时间线拼接' 20 60 680 28
+$localStatus = Add-Label '' 20 96 680 44
+$versionLabel = Add-Label '' 20 143 680 24
+
+$routes = New-Object Windows.Forms.ListView
+$routes.View = 'Details'
+$routes.FullRowSelect = $true
+$routes.MultiSelect = $false
+$routes.HeaderStyle = 'Nonclickable'
+$routes.SetBounds(20,176,680,118)
+[void]$routes.Columns.Add('使用者选择',110)
+[void]$routes.Columns.Add('对应服务',220)
+[void]$routes.Columns.Add('当前状态',340)
+[void]$form.Controls.Add($routes)
+
+$notice = Add-Label '本版本不提交云端 API 任务，不需要填写 API 密钥。字幕替换应由云端服务完成；本地仅裁切、检查、拼接并保留原声。' 20 307 680 49
+$notice.ForeColor = [Drawing.Color]::FromArgb(90,70,15)
+$archiveNotice = Add-Label '' 20 359 680 34
+$hostLabel = Add-Label '连接到使用的助手' 20 405 170 24
+$hostChoice = New-Object Windows.Forms.ComboBox
+$hostChoice.DropDownStyle = 'DropDownList'
+$hostChoice.SetBounds(190,402,305,28)
+@('Codex','Claude Code','Cursor','GitHub Copilot','通用 MCP 配置') | ForEach-Object { [void]$hostChoice.Items.Add($_) }
+$hostChoice.SelectedIndex = 0
+[void]$form.Controls.Add($hostChoice)
+$connect = New-Object Windows.Forms.Button
+$connect.Text = '连接助手'
+$connect.SetBounds(511,400,189,32)
+[void]$form.Controls.Add($connect)
+$message = Add-Label '此窗口只显示当前可用功能；连接助手不会开始处理视频。' 20 443 680 38
+$details = New-Object Windows.Forms.TextBox
+$details.Multiline = $true
+$details.ReadOnly = $true
+$details.ScrollBars = 'Vertical'
+$details.SetBounds(20,484,680,96)
+[void]$form.Controls.Add($details)
+
+function Set-WorkflowStatus($state) {
+    if ($state.local_processing_ready) {
+        $localStatus.Text = '本地环境可用：FFmpeg 和 FFprobe 已找到。可执行分段、导入结果和拼接。'
+        $localStatus.ForeColor = [Drawing.Color]::DarkGreen
     } else {
-        $uploadStatus.ForeColor = [Drawing.SystemColors]::ControlText
-        $uploadStatus.Text = '素材上传至以上自有服务器，再由 Seedance 读取。两个接口分别使用各自凭据。'
+        $localStatus.Text = '本地环境未就绪：' + [string]$state.local_error
+        $localStatus.ForeColor = [Drawing.Color]::Firebrick
     }
-}
-function Update-FamilyForModelChange {
-    $nextModelId = $model.Text.Trim()
-    if ($nextModelId -ceq $script:currentModelId) { return }
-    $script:currentModelId = $nextModelId
-    # An edited deployment ID must not inherit another deployment's family.
-    Set-FamilyForModel ''
-    if ($null -eq $family.SelectedItem) {
-        $message.Text = '模型或接入点 ID 已变更，请重新选择 Seedance 系列后保存。'
+    $versionLabel.Text = '插件版本：' + [string]$state.version
+    $routes.Items.Clear()
+    foreach ($row in @(
+        @('简单片段','AI MediaKit','云端两步替换尚未接入／实测'),
+        @('复杂片段','Vozo Visual Translate V2','V2 API 调用版本待确认'),
+        @('保留原片','本地原片','无需调用云端服务')
+    )) {
+        $item = New-Object Windows.Forms.ListViewItem([string]$row[0])
+        [void]$item.SubItems.Add([string]$row[1])
+        [void]$item.SubItems.Add([string]$row[2])
+        [void]$routes.Items.Add($item)
+    }
+    if (@($state.retired_configuration_files).Count -gt 0) {
+        $archiveNotice.Text = '发现旧版配置；当前工作流不使用这些设置。安装更新时会归档，已有服务凭据保留。'
     } else {
-        $message.Text = '配置只保存在本机；保存不会测试连接或自动生成视频。'
+        $archiveNotice.Text = '当前工作流无需服务器地址、模型编号或额外配置。'
     }
 }
-Set-FamilyForModel $env:VL_DIALOG_FAMILY
-Update-UploadStatus
-$message.Text = '配置只保存在本机；保存不会测试连接或自动生成视频。'
-$model.Add_TextChanged({ Update-FamilyForModelChange })
-$mediaEndpoint.Add_TextChanged({ Update-UploadStatus })
-$family.Add_SelectedIndexChanged({
-    if (-not $script:updatingFamily -and $model.Text.Trim() -cin @('doubao-seedance-2-0-260128','doubao-seedance-2-5-260628')) {
-        if ($family.SelectedItem -eq 'seedance-2.0') { $model.Text = 'doubao-seedance-2-0-260128' }
-        elseif ($family.SelectedItem -eq 'seedance-2.5') { $model.Text = 'doubao-seedance-2-5-260628' }
-    }
-})
-$ok = New-Object Windows.Forms.Button
-$ok.Text = '保存'
-$ok.SetBounds(458,526,96,32)
-$ok.Add_Click({
-    if ($form.Tag -eq 'saved') { $form.Close(); return }
-    $ok.Enabled = $false
+
+function Invoke-WorkflowAction($request) {
+    [Console]::WriteLine(($request | ConvertTo-Json -Compress))
+    [Console]::Out.Flush()
+    $line = [Console]::ReadLine()
+    if ($null -eq $line) { throw 'Connection closed' }
+    return (ConvertFrom-Json -InputObject $line)
+}
+
+$refresh = New-Object Windows.Forms.Button
+$refresh.Text = '刷新环境状态'
+$refresh.SetBounds(20,598,145,32)
+$refresh.Add_Click({
+    $refresh.Enabled = $false
     try {
-        $fields = @{provider='seedance'; base_url=$endpoint.Text; model=$model.Text; model_family=[string]$family.SelectedItem; key=$key.Text}
-        # Empty initial media fields permit model setup only. The result clearly
-        # reports missing upload setup; configured fields are loaded on opening.
-        if (-not [string]::IsNullOrWhiteSpace($mediaEndpoint.Text) -or -not [string]::IsNullOrWhiteSpace($mediaKey.Text)) {
-            $fields.media_endpoint = $mediaEndpoint.Text
-            $fields.media_key = $mediaKey.Text
-        }
-        $request = $fields | ConvertTo-Json -Compress
-        [Console]::WriteLine($request)
-        [Console]::Out.Flush()
-        $response = [Console]::ReadLine()
-        if ($null -eq $response) { throw 'Connection closed' }
-        $result = ConvertFrom-Json -InputObject $response
-        $message.Text = $result.message
-        if ($result.ok) {
-            $form.Tag = 'saved'
-            $key.Clear()
-            $mediaKey.Clear()
-            $endpoint.ReadOnly = $model.ReadOnly = $key.ReadOnly = $mediaEndpoint.ReadOnly = $mediaKey.ReadOnly = $true
-            $family.Enabled = $false
-            $message.ForeColor = [Drawing.Color]::DarkGreen
-            $ok.Text = '完成'
-        } else {
-            $message.ForeColor = [Drawing.Color]::Firebrick
-        }
+        $reply = Invoke-WorkflowAction @{action='status'}
+        if ($reply.ok) { Set-WorkflowStatus $reply.state }
+        $message.Text = [string]$reply.message
+        $message.ForeColor = if ($reply.ok) { [Drawing.Color]::DarkGreen } else { [Drawing.Color]::Firebrick }
     } catch {
+        $message.Text = '状态连接已断开，请重新打开本地工作流窗口。'
         $message.ForeColor = [Drawing.Color]::Firebrick
-        $message.Text = '配置程序连接已断开。请重新打开窗口后再保存。'
     } finally {
-        $ok.Enabled = $true
+        $refresh.Enabled = $true
     }
 })
-$form.AcceptButton = $ok
-$form.Controls.Add($ok)
-[void]$form.ShowDialog()
-$saved = $form.Tag -eq 'saved'
-$form.Dispose()
-if (-not $saved) { exit 2 }
+[void]$form.Controls.Add($refresh)
+$connect.Add_Click({
+    $connect.Enabled = $false
+    try {
+        $hosts = @('codex','claude','cursor','copilot','generic')
+        $reply = Invoke-WorkflowAction @{action='connect'; host=$hosts[$hostChoice.SelectedIndex]}
+        $message.Text = [string]$reply.message
+        $message.ForeColor = if ($reply.ok) { [Drawing.Color]::DarkGreen } else { [Drawing.Color]::Firebrick }
+        if ($reply.ok) { $details.Text = ($reply.result | ConvertTo-Json -Depth 8) }
+    } catch {
+        $message.Text = '连接操作未完成，请重新打开窗口或使用命令行 connect。'
+        $message.ForeColor = [Drawing.Color]::Firebrick
+    } finally {
+        $connect.Enabled = $true
+    }
+})
+$close = New-Object Windows.Forms.Button
+$close.Text = '关闭'
+$close.SetBounds(604,598,96,32)
+$close.Add_Click({ $form.Close() })
+[void]$form.Controls.Add($close)
+$form.CancelButton = $close
+try {
+    $initial = ConvertFrom-Json -InputObject $env:VL_WORKFLOW_SUMMARY
+    Set-WorkflowStatus $initial
+    [void]$form.ShowDialog()
+} finally {
+    $form.Dispose()
+}

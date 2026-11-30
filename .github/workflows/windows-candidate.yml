@@ -27,6 +27,21 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python packaging/build_windows.py --output-dir (Join-Path $env:RUNNER_TEMP 'candidate') --cache-dir (Join-Path $env:RUNNER_TEMP 'installer-cache')
           exit $LASTEXITCODE
+      - name: Verify the installed local workflow
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $taskInstaller = Join-Path $env:RUNNER_TEMP 'candidate/YoungTiger-VideoLocalizer-Setup-x64.exe'
+          $taskProcess = Start-Process -FilePath $taskInstaller -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($taskProcess.ExitCode -ne 0) { throw 'Candidate installation failed.' }
+          $taskRoot = Join-Path $env:LOCALAPPDATA 'YoungTiger/VideoLocalizer'
+          $taskRevision = (Get-Content (Join-Path $taskRoot 'active.txt') -Raw).Trim()
+          if ($taskRevision -notmatch '^[0-9a-f]{32}$') { throw 'Invalid installed revision.' }
+          $taskRuntime = Join-Path $taskRoot ('versions/' + $taskRevision)
+          $env:VIDEO_LOCALIZER_TEST_FFMPEG = Join-Path $taskRuntime 'bin/ffmpeg.exe'
+          $env:VIDEO_LOCALIZER_TEST_FFPROBE = Join-Path $taskRuntime 'bin/ffprobe.exe'
+          & (Join-Path $taskRuntime 'runtime/python.exe') -X utf8 -B -c 'import sys, unittest; sys.path[:0] = ["src", "tests"]; suite = unittest.defaultTestLoader.loadTestsFromNames(["test_local_segments", "test_local_pipeline", "test_mcp_protocol", "test_mcp_session", "test_packaging", "test_seedance_distribution", "test_workflow_config", "test_persistence"]); result = unittest.TextTestRunner(verbosity=1).run(suite); sys.exit(not result.wasSuccessful())'
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
           name: video-localizer-windows-x64-candidate

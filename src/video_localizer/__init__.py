@@ -1,3 +1,3 @@
-"""Seedance cloud video localization with private media staging."""
+"""Local video segments and assembly of user-selected cloud results."""
 
-__version__ = "0.2.0rc21"
+__version__ = "0.3.0rc1"

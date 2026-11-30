@@ -2,6 +2,11 @@ __pycache__/
 *.py[cod]
 .venv/
 build/
+.build-cache/
+.tmp/
+.publish/
+validation/install-*.json
+validation/workflow-dialog.png
 dist/
 *.exe
 .env

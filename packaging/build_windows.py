@@ -20,6 +20,11 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent / "src" / "video_localizer"
 LOCKFILE = HERE / "windows-dependencies.json"
 SETUP_NAME = "YoungTiger-VideoLocalizer-Setup-x64.exe"
+APPLICATION_FILES = (
+    "__init__.py", "__main__.py", "mcp.py", "local_pipeline.py", "local_segments.py",
+    "runtime.py", "workflow_config.py", "hosts.py", "config.py", "persistence.py",
+    "_engine.py", "configuration-dialog.ps1",
+)
 
 
 def digest(path):
@@ -82,22 +87,35 @@ def unpack(archive, destination):
         source.extractall(destination)
 
 
+def application_files(source=SOURCE):
+    """Ship only the local workflow and the common helpers it imports.
+
+    Legacy cloud controllers remain in the source repository for reference but
+    cannot silently reappear in a release because another module was added.
+    """
+    paths = [Path(source) / name for name in APPLICATION_FILES]
+    missing = [path.name for path in paths if not path.is_file()]
+    if missing:
+        raise ValueError("Missing local workflow files: " + ", ".join(missing))
+    return paths
+
+
+def copy_application(destination, source=SOURCE):
+    paths = application_files(source)
+    destination.mkdir(parents=True)
+    for path in paths:
+        shutil.copy2(path, destination / path.name)
+
+
 def materialize(payload, files):
     runtime = payload / "runtime"
     unpack(files["python"], runtime)
-    packages = runtime / "site-packages"
-    for library in ("numpy", "opencv", "pillow"):
-        unpack(files[library], packages)
     # Embeddable CPython ignores system and user site-packages. Keep the app
-    # and its wheels on this private path without reading host .pth hooks.
-    (runtime / "python313._pth").write_text("python313.zip\n.\nsite-packages\n../app\n", encoding="ascii")
+    # on this private path without reading host .pth hooks. Mechanical video
+    # operations use FFmpeg; no local vision libraries or fonts are required.
+    (runtime / "python313._pth").write_text("python313.zip\n.\n../app\n", encoding="ascii")
     code = payload / "app" / "video_localizer"
-    code.mkdir(parents=True)
-    for path in sorted(SOURCE.iterdir()):
-        if path.is_file() and path.suffix in {".py", ".ps1"}:
-            shutil.copy2(path, code / path.name)
-    if not (code / "__main__.py").is_file():
-        raise ValueError("Missing video_localizer CLI entry point.")
+    copy_application(code)
     binary = payload / "bin"
     binary.mkdir()
     notices = payload / "licenses"
@@ -113,9 +131,6 @@ def materialize(payload, files):
         }.items():
             with source.open(prefix + member) as data, target.open("wb") as output:
                 shutil.copyfileobj(data, output)
-    (payload / "fonts").mkdir()
-    shutil.copy2(files["font"], payload / "fonts" / files["font"].name)
-    shutil.copy2(files["font_license"], notices / "Noto-OFL.txt")
     with zipfile.ZipFile(files["nsis"]) as nsis:
         (notices / "NSIS-COPYING.txt").write_bytes(nsis.read("nsis-3.11/COPYING"))
     shutil.copy2(HERE / "third-party-notices.txt", notices / "README.txt")
@@ -123,9 +138,7 @@ def materialize(payload, files):
     version = re.search(r'__version__\s*=\s*"([^"]+)"', (code / "__init__.py").read_text()).group(1)
     (payload / "video-localizer-release.txt").write_text(version + "\n", encoding="ascii")
     subprocess.run([str(runtime / "python.exe"), "-X", "utf8", "-B", "-c",
-                    "import cv2, numpy, PIL, video_localizer, pkgutil, importlib; "
-                    "from PIL import ImageFont; "
-                    "ImageFont.truetype(r'fonts/NotoSansCJKkr-Regular.otf', 24); "
+                    "import video_localizer, pkgutil, importlib; "
                     "modules = sorted(m.name for m in pkgutil.iter_modules(video_localizer.__path__, "
                     "video_localizer.__name__ + '.')); "
                     "[importlib.import_module(name) for name in modules]; "
